@@ -9,6 +9,7 @@ OBJDIR = .out
 BINDIR = .build
 SHARE_POSTGRES = ../share/postgres
 SHARE_REDIS = ../share/redis
+SHARE_POW_SRC = ../share/middlewares/pow_ddos.c
 SHARE_CRON = ../share/cron
 LIN_LDFLAGS = -pthread -luuid -lchttpx -lpq -lcrypto -ls3 -lcurl -lssl -largon2 -lhiredis -lcjson -lmaxminddb -lrabbitmq
 WIN_LDFLAGS = -lws2_32
@@ -18,7 +19,7 @@ SHARE_SRCS = $(wildcard $(SHARE_POSTGRES)/src/*.c)
 SHARE_REDIS_SRCS = $(wildcard $(SHARE_REDIS)/src/*.c)
 SHARE_CRON_SRCS = $(wildcard $(SHARE_CRON)/src/*.c) $(wildcard $(SHARE_CRON)/vendor/ccronexpr/*.c)
 SHARE_CRON_FORMAT_SRCS = $(wildcard $(SHARE_CRON)/src/*.c)
-WIN_SRCS = $(wildcard *.c) $(wildcard */*.c) $(wildcard */*/*.c) $(SHARE_SRCS) $(SHARE_REDIS_SRCS) $(SHARE_CRON_SRCS)
+WIN_SRCS = $(wildcard *.c) $(wildcard */*.c) $(wildcard */*/*.c) $(SHARE_SRCS) $(SHARE_REDIS_SRCS) $(SHARE_CRON_SRCS) $(SHARE_POW_SRC)
 
 LIN_OBJS = $(patsubst %.c,$(OBJDIR)/%.o,$(LIN_SRCS))
 SHARE_OBJS = $(patsubst $(SHARE_POSTGRES)/%.c,$(OBJDIR)/share/%.o,$(SHARE_SRCS))
@@ -31,9 +32,13 @@ WIN_OBJS = $(patsubst %.c,$(OBJDIR)/%.o,$(WIN_SRCS))
 
 lin: $(BINDIR)/$(TARGET)
 
-$(BINDIR)/$(TARGET): $(LIN_OBJS) $(SHARE_OBJS) $(SHARE_REDIS_OBJS) $(SHARE_CRON_OBJS)
+$(BINDIR)/$(TARGET): $(LIN_OBJS) $(SHARE_OBJS) $(SHARE_REDIS_OBJS) $(SHARE_CRON_OBJS) $(OBJDIR)/share/pow_ddos.o
 	@mkdir -p $(BINDIR)
-	$(CC) $(CFLAGS) -o $@ $(LIN_OBJS) $(SHARE_OBJS) $(SHARE_REDIS_OBJS) $(SHARE_CRON_OBJS) $(LIN_LDFLAGS)
+	$(CC) $(CFLAGS) -o $@ $^ $(LIN_LDFLAGS)
+
+$(OBJDIR)/share/pow_ddos.o: $(SHARE_POW_SRC)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -fPIC -c $< -o $@
 
 $(OBJDIR)/%.o: %.c
 	@mkdir -p $(dir $@)
@@ -75,7 +80,7 @@ win-run: win
 
 lin-format:
 	@echo ">> Formatting clang source files"
-	$(CLANG_FORMAT) -i $(LIN_SRCS) $(SHARE_SRCS) $(SHARE_REDIS_SRCS) $(SHARE_CRON_FORMAT_SRCS)
+	$(CLANG_FORMAT) -i $(LIN_SRCS) $(SHARE_SRCS) $(SHARE_REDIS_SRCS) $(SHARE_CRON_FORMAT_SRCS) $(SHARE_POW_SRC)
 
 # WINdows format
 # -

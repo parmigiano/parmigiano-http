@@ -5,6 +5,8 @@
 
 void http_routes(chttpx_serv_t* server)
 {
+    pow_ddos_init("auth");
+
     chttpx_router_t api = cHTTPX_RoutePathPrefix(server, "/api/v2");
 
     /* Swagger routes */
