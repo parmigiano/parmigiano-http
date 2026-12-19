@@ -216,7 +216,7 @@
     },
     "/auth/confirm/email": {
       "post": {
-        "summary": "Mail confirmation, sending the code to the mail",
+        "summary": "Send an email verification code",
         "tags": [
           "Auth"
         ],
@@ -254,7 +254,7 @@
         },
         "responses": {
           "200": {
-            "description": "The code has been sent by email",
+            "description": "The code was stored and the SMTP server accepted the message",
             "content": {
               "application/json": {
                 "schema": {
@@ -273,8 +273,18 @@
               }
             }
           },
+          "429": {
+            "description": "The daily email limit has been reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "500": {
-            "description": "Internal server error",
+            "description": "Failed to check the email limit, generate or store the code, or send the message",
             "content": {
               "application/json": {
                 "schema": {

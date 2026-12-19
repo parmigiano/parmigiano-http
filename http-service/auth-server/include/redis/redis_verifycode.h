@@ -7,8 +7,6 @@
 
 int redis_verifycode_create(const char* email, int code);
 
-int redis_verifycode_delete(const char* email);
-
 bool redis_verifycode_get(const char* email, int* out_code);
 
 /* 1 consumed (*out_ttl is the remaining lifetime in seconds), 0 invalid, -1 redis error.
