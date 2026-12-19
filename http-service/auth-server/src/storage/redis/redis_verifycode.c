@@ -1,35 +1,21 @@
 #include "redis/redis.h"
 #include "redis/redis_verifycode.h"
+#include "redis/verifycode_key.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-static char* verifycode_key(const char* key)
-{
-    char* buffer = malloc(strlen(key) + 12);
-    if (!buffer)
-        return NULL;
-
-    sprintf(buffer, "verifycode:%s", key);
-    return buffer;
-}
-
 int redis_verifycode_create(const char* email, int code)
 {
-    if (!email)
-        return 1;
-
-    char* key = verifycode_key(email);
-    if (!key)
+    char key[REDIS_VERIFYCODE_KEY_SIZE];
+    if (!redis_verifycode_key(key, sizeof(key), email))
         return 1;
 
     char val[64];
     snprintf(val, sizeof(val), "%d", code);
 
     redisReply* reply = redis_command("SETEX %s %d %s", key, REDIS_VERIFYCODE_TTL, val);
-    free(key);
-
     int saved = redis_reply_is_ok(reply);
     if (reply)
         freeReplyObject(reply);
@@ -39,19 +25,13 @@ int redis_verifycode_create(const char* email, int code)
 
 bool redis_verifycode_get(const char* email, int* out_code)
 {
-    if (!email || !out_code)
-        return false;
-
-    char* key = verifycode_key(email);
-    if (!key)
+    char key[REDIS_VERIFYCODE_KEY_SIZE];
+    if (!out_code || !redis_verifycode_key(key, sizeof(key), email))
         return false;
 
     redisReply* r = redis_command("GET %s", key);
     if (!r)
-    {
-        free(key);
         return false;
-    }
 
     bool exists = false;
     if (r->type == REDIS_REPLY_STRING)
@@ -61,7 +41,6 @@ bool redis_verifycode_get(const char* email, int* out_code)
     }
 
     freeReplyObject(r);
-    free(key);
 
     return exists;
 }
@@ -78,21 +57,18 @@ int redis_verifycode_consume(const char* email, int code, int* out_ttl)
     if (out_ttl)
         *out_ttl = 0;
 
-    if (!email)
-        return -1;
-
-    char* key = verifycode_key(email);
-    if (!key)
+    char key[REDIS_VERIFYCODE_KEY_SIZE];
+    size_t key_len = redis_verifycode_key(key, sizeof(key), email);
+    if (!key_len)
         return -1;
 
     char code_buf[32];
     snprintf(code_buf, sizeof(code_buf), "%d", code);
 
     const char* argv[] = {"EVAL", script, "1", key, code_buf};
-    size_t argvlen[] = {4, sizeof(script) - 1, 1, strlen(key), strlen(code_buf)};
+    size_t argvlen[] = {4, sizeof(script) - 1, 1, key_len, strlen(code_buf)};
 
     redisReply* reply = redis_command_argv(5, argv, argvlen);
-    free(key);
 
     if (!reply || reply->type != REDIS_REPLY_ARRAY || reply->elements < 2 || !reply->element[0] || reply->element[0]->type != REDIS_REPLY_INTEGER)
     {
@@ -116,11 +92,12 @@ int redis_verifycode_consume(const char* email, int code, int* out_ttl)
 
 int redis_verifycode_restore(const char* email, int code, int ttl_seconds)
 {
-    if (!email || ttl_seconds <= 0)
+    if (ttl_seconds <= 0)
         return -1;
 
-    char* key = verifycode_key(email);
-    if (!key)
+    char key[REDIS_VERIFYCODE_KEY_SIZE];
+    size_t key_len = redis_verifycode_key(key, sizeof(key), email);
+    if (!key_len)
         return -1;
 
     char val[64];
@@ -129,9 +106,8 @@ int redis_verifycode_restore(const char* email, int code, int ttl_seconds)
     snprintf(ttl_buf, sizeof(ttl_buf), "%d", ttl_seconds);
 
     const char* argv[] = {"SET", key, val, "EX", ttl_buf, "NX"};
-    size_t argvlen[] = {3, strlen(key), strlen(val), 2, strlen(ttl_buf), 2};
+    size_t argvlen[] = {3, key_len, strlen(val), 2, strlen(ttl_buf), 2};
     redisReply* reply = redis_command_argv(6, argv, argvlen);
-    free(key);
 
     if (!reply || reply->type == REDIS_REPLY_ERROR)
     {
