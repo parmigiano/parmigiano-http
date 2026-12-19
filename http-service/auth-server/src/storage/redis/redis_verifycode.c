@@ -27,17 +27,14 @@ int redis_verifycode_create(const char* email, int code)
     char val[64];
     snprintf(val, sizeof(val), "%d", code);
 
-    redisReply* r = redis_command("SETEX %s %d %s", key, REDIS_VERIFYCODE_TTL, val);
-    if (!r)
-    {
-        free(key);
-        return 1;
-    }
-
-    freeReplyObject(r);
+    redisReply* reply = redis_command("SETEX %s %d %s", key, REDIS_VERIFYCODE_TTL, val);
     free(key);
 
-    return 0;
+    int saved = redis_reply_is_ok(reply);
+    if (reply)
+        freeReplyObject(reply);
+
+    return saved ? 0 : 1;
 }
 
 int redis_verifycode_delete(const char* email)

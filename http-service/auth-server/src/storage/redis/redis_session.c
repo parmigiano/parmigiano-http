@@ -55,6 +55,18 @@ static int json_to_session(const char* json, session_t* sess)
     return 1;
 }
 
+static int session_refresh_key(const char* key)
+{
+    redisReply* reply = redis_command("EXPIRE %s %d", key, REDIS_SESSION_TTL);
+    if (!reply)
+        return 0;
+
+    int ok = reply->type == REDIS_REPLY_INTEGER && reply->integer == 1;
+    freeReplyObject(reply);
+
+    return ok;
+}
+
 char* redis_session_create(const session_t* sess)
 {
     char* json = session_to_json(sess);
@@ -72,30 +84,36 @@ char* redis_session_create(const session_t* sess)
     if (!key)
         goto error;
 
-    redisReply* r = redis_command("EXISTS %s", key);
-    if (!r)
+    redisReply* reply = redis_command("EXISTS %s", key);
+    if (!reply)
         goto error;
 
-    if (r->integer == 1)
+    if (reply->type != REDIS_REPLY_INTEGER || (reply->integer != 0 && reply->integer != 1))
     {
-        freeReplyObject(r);
-
-        r = redis_command("EXPIRE %s %d", key, REDIS_SESSION_TTL);
-        if (r)
-            freeReplyObject(r);
-
-        free(json);
-        free(key);
-        return session_id;
+        freeReplyObject(reply);
+        goto error;
     }
 
-    freeReplyObject(r);
+    int exists = reply->integer == 1;
+    freeReplyObject(reply);
 
-    r = redis_command("SET %s %s EX %d", key, json, REDIS_SESSION_TTL);
-    if (!r)
+    int saved;
+    if (exists)
+    {
+        saved = session_refresh_key(key);
+    }
+    else
+    {
+        reply = redis_command("SET %s %s EX %d", key, json, REDIS_SESSION_TTL);
+        saved = redis_reply_is_ok(reply);
+
+        if (reply)
+            freeReplyObject(reply);
+    }
+
+    if (!saved)
         goto error;
 
-    freeReplyObject(r);
     free(json);
     free(key);
 
@@ -147,12 +165,9 @@ int redis_session_refresh(const char* session_id)
     if (!key)
         return 0;
 
-    redisReply* r = redis_command("EXPIRE %s %d", key, REDIS_SESSION_TTL);
+    int ok = session_refresh_key(key);
     free(key);
 
-    int ok = r && r->integer == 1;
-    if (r)
-        freeReplyObject(r);
     return ok;
 }
 
