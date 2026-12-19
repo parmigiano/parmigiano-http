@@ -2,19 +2,26 @@
 
 #include "redis/redis_limits.h"
 
-#include <time.h>
+#include <errno.h>
+#include <stdio.h>
 #include <stdlib.h>
-#include <hiredis/hiredis.h>
+#include <time.h>
+
+#define EMAIL_LIMIT_KEY_SIZE (254 + sizeof("user::requests:YYYYMMDD"))
 
 static int email_limit_key(const char* email, char* key, size_t key_len, int* seconds_left)
 {
     time_t t = time(NULL);
-    struct tm tm = *localtime(&t);
+    struct tm tm;
+    if (!localtime_r(&t, &tm))
+        return 0;
 
     char date[16];
-    snprintf(date, sizeof(date), "%04d%02d%02d", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday);
+    if (!strftime(date, sizeof(date), "%Y%m%d", &tm))
+        return 0;
 
-    if (snprintf(key, key_len, "user:%s:requests:%s", email, date) >= (int)key_len)
+    int length = snprintf(key, key_len, "user:%s:requests:%s", email, date);
+    if (length < 0 || (size_t)length >= key_len)
         return 0;
 
     if (seconds_left)
@@ -25,41 +32,60 @@ static int email_limit_key(const char* email, char* key, size_t key_len, int* se
 
 int redis_check_limit_email(const char* email, int max_per_day)
 {
-    char key[128];
+    char key[EMAIL_LIMIT_KEY_SIZE];
     if (!email || !email_limit_key(email, key, sizeof(key), NULL))
-        return 0;
+        return -1;
 
     redisReply* reply = redis_command("GET %s", key);
     if (!reply)
-        return 0;
+        return -1;
 
-    int count = 0;
-    if (reply->type == REDIS_REPLY_STRING)
-        count = atoi(reply->str);
+    int allowed = -1;
+    if (reply->type == REDIS_REPLY_NIL)
+    {
+        allowed = 1;
+    }
+    else if (reply->type == REDIS_REPLY_STRING && reply->str)
+    {
+        char* end = NULL;
+        errno = 0;
+        long count = strtol(reply->str, &end, 10);
+
+        if (!errno && end != reply->str && *end == '\0' && count >= 0)
+            allowed = count < max_per_day;
+    }
 
     freeReplyObject(reply);
-    return count < max_per_day ? 1 : 0;
+
+    return allowed;
 }
 
 int redis_increment_limit_email(const char* email)
 {
-    char key[128];
+    char key[EMAIL_LIMIT_KEY_SIZE];
     int seconds_left = 0;
     if (!email || !email_limit_key(email, key, sizeof(key), &seconds_left))
         return 0;
 
     redisReply* reply = redis_command("INCR %s", key);
-    if (reply)
-        freeReplyObject(reply);
-    else
+    if (!reply)
+        return 0;
+
+    int incremented = reply->type == REDIS_REPLY_INTEGER && reply->integer > 0;
+    freeReplyObject(reply);
+
+    if (!incremented)
         return 0;
 
     if (seconds_left < 1)
         seconds_left = 1;
 
     reply = redis_command("EXPIRE %s %d", key, seconds_left);
-    if (reply)
-        freeReplyObject(reply);
+    if (!reply)
+        return 0;
 
-    return 1;
+    int expires = reply->type == REDIS_REPLY_INTEGER && reply->integer == 1;
+    freeReplyObject(reply);
+
+    return expires;
 }

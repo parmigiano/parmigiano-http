@@ -37,29 +37,6 @@ int redis_verifycode_create(const char* email, int code)
     return saved ? 0 : 1;
 }
 
-int redis_verifycode_delete(const char* email)
-{
-    if (!email)
-        return 1;
-
-    char* key = verifycode_key(email);
-    if (!key)
-        return 1;
-
-    redisReply* reply = redis_command("DEL %s", key);
-    free(key);
-
-    if (!reply || reply->type == REDIS_REPLY_ERROR)
-    {
-        if (reply)
-            freeReplyObject(reply);
-        return 1;
-    }
-
-    freeReplyObject(reply);
-    return 0;
-}
-
 bool redis_verifycode_get(const char* email, int* out_code)
 {
     if (!email || !out_code)

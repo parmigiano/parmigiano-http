@@ -17,7 +17,7 @@
 #include <stdio.h>
 #include <time.h>
 #include <stdbool.h>
-#include <inttypes.h>
+#include <stdint.h>
 #include <openssl/err.h>
 #include <openssl/rand.h>
 
@@ -104,17 +104,23 @@ void auth_confirm_email_handler_v2(chttpx_request_t* req, chttpx_response_t* res
     if (!bind_json_i18n(req, res, fields, CHTTPX_ARRAY_LEN(fields)))
         return;
 
-    /* Check limits verification code (24h.) */
-    if (redis_check_limit_email(payload.email, MAX_EMAIL_LIMITS_24H) != 1)
+    int allowed = redis_check_limit_email(payload.email, MAX_EMAIL_LIMITS_24H);
+    if (allowed < 0)
     {
-        logger_error("auth_confirm_email_handler_v2 req={%s}: exceeded daily limit (:email)", req->request_id);
+        logger_error("auth_confirm_email_handler_v2 req={%s}: failed to check daily email limit", req->request_id);
 
+        *res = cHTTPX_ResError(cHTTPX_StatusInternalServerError, cHTTPX_i18n_t("error.something-went-wrong", req->language));
+        return;
+    }
+
+    if (!allowed)
+    {
         *res = cHTTPX_ResError(cHTTPX_StatusTooManyRequests, cHTTPX_i18n_t("error.email-limit-24-hourse", req->language));
         return;
     }
 
-    uint64_t code;
-    if (RAND_bytes((unsigned char*)&code, sizeof(code)) != 1)
+    uint64_t random_value;
+    if (RAND_bytes((unsigned char*)&random_value, sizeof(random_value)) != 1)
     {
         unsigned long err_code = ERR_get_error();
         char err_buf[256];
@@ -126,7 +132,26 @@ void auth_confirm_email_handler_v2(chttpx_request_t* req, chttpx_response_t* res
 
         return;
     }
-    code = (code % 900000) + 100000;
+
+    int code = (int)(random_value % 900000) + 100000;
+    const char* html = "<body>"
+                       "<p>%s <b>%s</b></p>"
+                       "<p>%s</p>"
+                       "<h2>%d</h2>"
+                       "<p>%s...</p>"
+                       "<p>%s</p>"
+                       "</body>";
+
+    char buffer[2048];
+    int length = snprintf(buffer, sizeof(buffer), html, cHTTPX_i18n_t("email.request-notice", req->language), payload.email,
+                          cHTTPX_i18n_t("email.code-instruction", req->language), code, cHTTPX_i18n_t("email.code-expire", req->language),
+                          cHTTPX_i18n_t("email.footer", req->language));
+
+    if (length < 0 || (size_t)length >= sizeof(buffer))
+    {
+        *res = cHTTPX_ResError(cHTTPX_StatusInternalServerError, cHTTPX_i18n_t("error.sending-email", req->language));
+        return;
+    }
 
     if (redis_verifycode_create(payload.email, code) != 0)
     {
@@ -134,34 +159,17 @@ void auth_confirm_email_handler_v2(chttpx_request_t* req, chttpx_response_t* res
         return;
     }
 
-    logger_info("auth_confirm_email_handler_v2 req={%s}: email={%s}", req->request_id, payload.email);
-
-    /* Send email */
-    /* ---------- */
-    const char* html = "<body>"
-                       "<p>%s <b>%s</b></p>"
-                       "<p>%s</p>"
-                       "<h2>%" PRIu64 "</h2>"
-                       "<p>%s...</p>"
-                       "<p>%s</p>"
-                       "</body>";
-
-    char buffer[2048];
-    snprintf(buffer, sizeof(buffer), html, cHTTPX_i18n_t("email.request-notice", req->language), payload.email,
-             cHTTPX_i18n_t("email.code-instruction", req->language), code, cHTTPX_i18n_t("email.code-expire", req->language),
-             cHTTPX_i18n_t("email.footer", req->language));
-
     if (send_email(payload.email, cHTTPX_i18n_t("email.subject", req->language), buffer, NULL) != 0)
     {
-        if (redis_verifycode_delete(payload.email) != 0)
+        /* A concurrent retry may have already stored a different code. */
+        if (redis_verifycode_consume(payload.email, code, NULL) < 0)
             logger_error("auth_confirm_email_handler_v2 req={%s}: failed to delete confirmation code after send failure", req->request_id);
 
         *res = cHTTPX_ResError(cHTTPX_StatusInternalServerError, cHTTPX_i18n_t("error.sending-email", req->language));
         return;
     }
-    /* ---------- */
-    /* Send email */
 
+    /* SMTP accepted the message. A counter failure should not prompt a resend. */
     if (redis_increment_limit_email(payload.email) != 1)
         logger_error("auth_confirm_email_handler_v2 req={%s}: failed to count sent confirmation email", req->request_id);
 

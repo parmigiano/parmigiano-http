@@ -1,9 +1,9 @@
 CC ?= cc
 CFLAGS ?= -std=gnu11 -Wall -Wextra
 
-.PHONY: test auth-server http-server
+.PHONY: test auth-server http-server email-limits
 
-test: auth-server http-server
+test: auth-server http-server email-limits
 
 auth-server http-server:
 	@mkdir -p tmp
@@ -11,3 +11,9 @@ auth-server http-server:
 		redis_writes.c ../$@/src/storage/redis/redis_session.c \
 		../$@/src/storage/redis/redis_verifycode.c -lcjson -o tmp/$@-redis-writes
 	./tmp/$@-redis-writes
+
+email-limits:
+	@mkdir -p tmp
+	$(CC) $(CFLAGS) -I../auth-server/include -I../share/redis/include \
+		email_limits.c ../auth-server/src/storage/redis/redis_limits.c -o tmp/$@
+	./tmp/$@
