@@ -1,12 +1,16 @@
 #include "redis/redis.h"
 #include "redis/redis_verifycode.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 static char* verifycode_key(const char* key)
 {
     char* buffer = malloc(strlen(key) + 12);
+    if (!buffer)
+        return NULL;
+
     sprintf(buffer, "verifycode:%s", key);
     return buffer;
 }
@@ -23,17 +27,14 @@ int redis_verifycode_create(const char* email, int code)
     char val[64];
     snprintf(val, sizeof(val), "%d", code);
 
-    redisReply* r = redis_command("SETEX %s %d %s", key, REDIS_VERIFYCODE_TTL, val);
-    if (!r)
-    {
-        free(key);
-        return 1;
-    }
-
-    freeReplyObject(r);
+    redisReply* reply = redis_command("SETEX %s %d %s", key, REDIS_VERIFYCODE_TTL, val);
     free(key);
 
-    return 0;
+    int saved = redis_reply_is_ok(reply);
+    if (reply)
+        freeReplyObject(reply);
+
+    return saved ? 0 : 1;
 }
 
 bool redis_verifycode_get(const char* email, int* out_code)
