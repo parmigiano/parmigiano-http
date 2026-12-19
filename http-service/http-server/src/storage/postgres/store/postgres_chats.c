@@ -3,6 +3,9 @@
 
 #include "logger.h"
 
+#include <inttypes.h>
+#include <limits.h>
+
 db_result_t db_chat_create(db_t* db, db_chat_t* chat, uint64_t* out_chat_id)
 {
     const char* query = "INSERT INTO chats (chat_type, title, description) VALUES ($1, $2, $3) RETURNING id";
@@ -49,46 +52,83 @@ db_result_t db_chat_create(db_t* db, db_chat_t* chat, uint64_t* out_chat_id)
     }
 }
 
+static bool chat_member_role_valid(const char* role)
+{
+    return role && (strcmp(role, "owner") == 0 || strcmp(role, "admin") == 0 || strcmp(role, "member") == 0);
+}
+
 db_result_t db_chat_create_members(db_t* db, uint64_t chat_id, db_chat_member_t* members, size_t members_count)
 {
-    const char* query = "INSERT INTO chat_members (chat_id, user_uid, role) SELECT $1, u, r FROM unnest($2::bigint[], $3::text[]) AS t(u, r)";
+    if (!db || (!members && members_count != 0))
+        return DB_ERROR;
 
-    /* convert -> char */
+    /* Allow a separator plus 20 UID digits or the longest quoted role. */
+    const size_t uid_width = 1 + 20;
+    const size_t role_width = sizeof(",\"member\"") - 1;
+
+    if (members_count > (SIZE_MAX - 2 * sizeof("{}")) / (uid_width + role_width))
+        return DB_ERROR;
+
+    size_t uids_size = sizeof("{}") + members_count * uid_width;
+    size_t roles_size = sizeof("{}") + members_count * role_width;
+    if (uids_size + roles_size > INT_MAX)
+        return DB_ERROR;
+
     char chat_id_str[32];
-    snprintf(chat_id_str, sizeof(chat_id_str), "%lu", chat_id);
+    int chat_id_len = snprintf(chat_id_str, sizeof(chat_id_str), "%" PRIu64, chat_id);
+    if (chat_id_len < 0 || (size_t)chat_id_len >= sizeof(chat_id_str))
+        return DB_ERROR;
 
-    char user_uids[4096] = "{";
-    char roles[4096] = "{";
+    char* user_uids = malloc(uids_size + roles_size);
+    if (!user_uids)
+        return DB_ERROR;
+
+    char* roles = user_uids + uids_size;
+    size_t uids_used = 0;
+    size_t roles_used = 0;
+    db_result_t result = DB_ERROR;
+
+    user_uids[uids_used++] = '{';
+    roles[roles_used++] = '{';
 
     for (size_t i = 0; i < members_count; i++)
     {
-        char tmp[64];
+        const char* role = members[i].role;
+        if (!chat_member_role_valid(role))
+            goto cleanup;
 
-        snprintf(tmp, sizeof(tmp), "%lu", members[i].user_uid);
-        strcat(user_uids, tmp);
+        /* Reserve one extra byte for each closing brace. */
+        const char* separator = i == 0 ? "" : ",";
+        size_t uids_left = uids_size - uids_used - 1;
+        size_t roles_left = roles_size - roles_used - 1;
 
-        strcat(roles, "\"");
-        strcat(roles, members[i].role);
-        strcat(roles, "\"");
+        int uid_len = snprintf(user_uids + uids_used, uids_left, "%s%" PRIu64, separator, members[i].user_uid);
+        if (uid_len < 0 || (size_t)uid_len >= uids_left)
+            goto cleanup;
 
-        if (i + 1 < members_count)
-        {
-            strcat(user_uids, ",");
-            strcat(roles, ",");
-        }
+        int role_len = snprintf(roles + roles_used, roles_left, "%s\"%s\"", separator, role);
+        if (role_len < 0 || (size_t)role_len >= roles_left)
+            goto cleanup;
+
+        uids_used += (size_t)uid_len;
+        roles_used += (size_t)role_len;
     }
 
-    strcat(user_uids, "}");
-    strcat(roles, "}");
+    user_uids[uids_used++] = '}';
+    user_uids[uids_used] = '\0';
+    roles[roles_used++] = '}';
+    roles[roles_used] = '\0';
 
+    const char* query = "INSERT INTO chat_members (chat_id, user_uid, role) "
+                        "SELECT $1, u, r FROM unnest($2::bigint[], $3::text[]) AS t(u, r)";
     const char* params[3] = {chat_id_str, user_uids, roles};
 
-    db_result_t result = execute_sql(db, query, params, 3);
+    result = execute_sql(db, query, params, 3);
     if (result != DB_OK)
-    {
-        logger_error("db_chat_create_members chat_id={%lu}: failed to exec sql: %s", chat_id, db_error_message(db));
-    }
+        logger_error("db_chat_create_members chat_id={%" PRIu64 "}: failed to exec sql: %s", chat_id, db_error_message(db));
 
+cleanup:
+    free(user_uids);
     return result;
 }
 
