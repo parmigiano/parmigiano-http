@@ -5,6 +5,8 @@
 
 void http_routes(chttpx_serv_t* server)
 {
+    pow_ddos_init("http");
+
     chttpx_router_t api = cHTTPX_RoutePathPrefix(server, "/api/v2");
 
     static const char* image_types[] = {cHTTPX_CTYPE_JPEG, cHTTPX_CTYPE_PNG, cHTTPX_CTYPE_GIF};

@@ -7,6 +7,7 @@
 
 chttpx_middleware_result_t geoip_block_middleware(chttpx_request_t *req, chttpx_response_t *res);
 
+void pow_ddos_init(const char* service);
 chttpx_middleware_result_t pow_ddos_middleware(chttpx_request_t* req, chttpx_response_t* res);
 
 chttpx_middleware_result_t authenticate_middleware(chttpx_request_t *req, chttpx_response_t *res);

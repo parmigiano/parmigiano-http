@@ -112,6 +112,14 @@ Auth-server also calls **profanity** (registration / profile-like text fields) a
 - `NSFW_URL` / `PROFANITY_URL` — if empty and `TYPE=DEV`, moderation clients skip checks with a warning.
 - Auth and HTTP **must** share the same `SUPER_SECRET_KEY` / `IV` so session tokens encrypt/decrypt consistently.
 
+## Proof of work
+
+Routes under `/api/v2/auth/*`, `/api/v2/media/*` and `/api/v2/support/*` return `202` with `message.challenge` and `message.difficulty` when a new challenge is needed. Retry with the original string in `Pow-Challenge` and the response in `Pow-Nonce`. The two header values together may contain up to 255 bytes.
+
+Challenges expire after 60 seconds and are consumed on the first successful verification. Replicas of the same service must share Redis and use the same difficulty. Redis errors return `500`.
+
+The server reads `POW_DDOS_DIFFICULTY` at startup. It counts leading hexadecimal zeroes in SHA-256 and accepts integers from 1 to 32. The default is 1. An invalid setting produces a warning and falls back to 1. `POW_DDOS_SECRET` is no longer used. The `X-Debug: 1` header works only with `TYPE=DEV`.
+
 ## Where to change what
 
 | Task | Place |

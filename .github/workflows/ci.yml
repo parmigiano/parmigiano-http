@@ -40,7 +40,7 @@ jobs:
             -I ../share/postgres/include \
             -I ../share/redis/include \
             -I ../share/cron/include \
-            src/ include/ ../share/postgres/src ../share/postgres/include ../share/redis/src ../share/redis/include ../share/cron/src ../share/cron/include
+            src/ include/ ../share/middlewares ../share/postgres/src ../share/postgres/include ../share/redis/src ../share/redis/include ../share/cron/src ../share/cron/include
 
       - name: Run cppcheck (auth-server)
         working-directory: http-service/auth-server
@@ -57,7 +57,7 @@ jobs:
             -I include \
             -I ../share/postgres/include \
             -I ../share/redis/include \
-            src/ include/
+            src/ include/ ../share/middlewares
 
   repository-validation:
     name: Repository validation
